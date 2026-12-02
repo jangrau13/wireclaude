@@ -11,7 +11,9 @@ const KEYS = [
   ["V", "Switch PREVIEW and SOURCE, or spreadsheet sheets"],
   ["Z", "Zoom on the review display"],
   ["F", "FMS: explain instructions and private watch list"],
-  ["S", "Side display: access rules and history"],
+  ["S", "Side display: moving map, access rules, history and logbook"],
+  ["M", "Map close-up; the mouse wheel over a map zooms it"],
+  ["A", "Look up at the overhead panel: what Claude Code may read and edit"],
   ["Esc", "Back to the panel"],
   ["R", "Choose the flight route on the FMS"],
   ["H", "Show or hide this list"],
@@ -31,13 +33,11 @@ export class Hud {
     this.hint = sprite(420, 56);
     this.help = sprite(980, 720);
     this.note = sprite(900, 70);
-    this.credit = sprite(520, 44);  // the map data licence asks for this credit wherever the map shows
+    // The aircraft's position, and the credit the map data licence asks for wherever the map shows.
+    this.credit = sprite(1240, 44);
     this.scene.add(this.hint.mesh, this.help.mesh, this.note.mesh, this.credit.mesh);
-    const {ctx: c} = this.credit;
-    c.fillStyle = "rgba(3,6,10,0.72)"; c.fillRect(0, 0, 520, 44);
-    c.font = font(20); c.fillStyle = C.white; c.textAlign = "right";
-    c.fillText("Map © OpenStreetMap contributors", 504, 29);
-    this.credit.texture.needsUpdate = true;
+    this.where = null;
+    this.position(null);
     this.help.mesh.visible = false;
     this.note.mesh.visible = false;
     this.noteUntil = 0;
@@ -68,6 +68,27 @@ export class Hud {
     this.help.texture.needsUpdate = true;
   }
 
+  // Degrees and minutes, such as 47°27.9'N 008°32.9'E, then the arrival (eta); redrawn only when the text changes.
+  position(lat, lon, eta = "") {
+    const dm = (v, width, pos, neg) => {
+      const a = Math.abs(v), d = Math.floor(a), m = ((a - d) * 60).toFixed(1).padStart(4, "0");
+      return String(d).padStart(width, "0") + "°" + m + "'" + (v < 0 ? neg : pos);
+    };
+    const where = lat == null ? "" : dm(lat, 2, "N", "S") + " " + dm(lon, 3, "E", "W") + (eta ? "   " + eta : "");
+    if (where === this.where) return;
+    this.where = where;
+    const {ctx: c, w, h} = this.credit;
+    c.clearRect(0, 0, w, h);
+    c.font = font(20);
+    const credit = "Map © OpenStreetMap contributors", cw = c.measureText(credit).width;
+    c.font = font(20, true, true);
+    const pw = where ? c.measureText(where).width + 28 : 0, x0 = w - 16 - cw - pw;
+    c.fillStyle = "rgba(3,6,10,0.72)"; c.fillRect(x0 - 16, 0, w - x0 + 16, h);
+    if (where) { c.fillStyle = C.green; c.fillText(where, x0, 29); }
+    c.font = font(20); c.fillStyle = C.white; c.fillText(credit, w - 16 - cw, 29);
+    this.credit.texture.needsUpdate = true;
+  }
+
   toggleHelp() { this.help.mesh.visible = !this.help.mesh.visible; }
 
   notice(text, color, time, seconds = 3) {
@@ -75,8 +96,10 @@ export class Hud {
     c.clearRect(0, 0, w, h);
     c.fillStyle = "rgba(3,6,10,0.85)"; c.fillRect(0, 0, w, h);
     c.strokeStyle = color; c.lineWidth = 4; c.strokeRect(2, 2, w - 4, h - 4);
-    c.font = font(28, true); c.fillStyle = color; c.textAlign = "center";
-    c.fillText(text, w / 2, 46);
+    let size = 28;  // a long notice gets smaller type, so it always fits
+    for (c.font = font(size, true); size > 14 && c.measureText(text).width > w - 40; c.font = font(--size, true));
+    c.fillStyle = color; c.textAlign = "center";
+    c.fillText(text, w / 2, 35 + size * 0.38);
     c.textAlign = "left";
     this.note.texture.needsUpdate = true;
     this.note.mesh.visible = true;
@@ -89,8 +112,8 @@ export class Hud {
     at(this.hint, 16 + 210 * 0.8, 16 + 28 * 0.8, 0.8);
     const k = Math.min(1, (W - 40) / 980, (H - 40) / 720);
     at(this.help, W / 2, H / 2, k);
-    at(this.note, W / 2, H - 60, Math.min(1, (W - 40) / 900) * 0.8);
-    at(this.credit, W - 16 - 260 * 0.8, 16 + 22 * 0.8, 0.8);
+    at(this.note, W / 2, H * 0.72,Math.min(1, (W - 40) / 900) * 0.8);  // below the access strip at the top
+    at(this.credit, W - 16 - 620 * 0.8, 16 + 22 * 0.8, 0.8);
   }
 
   update(time) { if (this.note.mesh.visible && time > this.noteUntil) this.note.mesh.visible = false; }

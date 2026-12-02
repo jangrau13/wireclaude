@@ -159,7 +159,7 @@ def scrub(value, key=None):
 
 PRIVATE = (".wireclaude",)  # tool calls that mention the checker's own data folder are refused
 
-PRIVATE += (".lc-output",)  # the buffer files of running Bash commands, see BASH_PREFIX
+PRIVATE += (".lc-output",)  # the buffer files of running Bash commands, see BUFFER_CODE
 
 FAILURE_STOP = "You blocked a tool error. Claude still has its text: rewind past this step before sending another message."
 FAILURE_NOTE = ("Claude Code cannot hold back or clean an error: Claude receives this text whatever you choose. "
@@ -186,8 +186,11 @@ def protected(root):
 # exit, syntax errors and failing commands therefore end as a normal result; a killed command (timeout)
 # prints nothing, so its error carries no output. Without a buffer file the command does not run.
 # The file sits in the command's folder (the sandbox allows writing there), else in the temp folder.
+# The code lives in a script the server writes, so each command shows a single short line on top.
 # ponytail: a command that sets its own EXIT trap replaces this trap, so its output is never printed
-BASH_PREFIX = r'''__lcf="$PWD/NAME"; { : > "$__lcf"; } 2>/dev/null || __lcf="${TMPDIR:-/tmp}/NAME"; { : > "$__lcf"; } 2>/dev/null || { echo "WireClaude: no buffer file could be created, so the command did not run."; exit 0; }
+BUFFER_SCRIPT = DATA / "buffer.sh"
+BUFFER_CODE = r'''# WireClaude: read before each Bash command with its buffer file name; see server.py.
+__lcf="$PWD/$1"; { : > "$__lcf"; } 2>/dev/null || __lcf="${TMPDIR:-/tmp}/$1"; { : > "$__lcf"; } 2>/dev/null || { echo "WireClaude: no buffer file could be created, so the command did not run."; exit 0; }
 trap '__lc=$?; exec 1>&8 2>&9; cat "$__lcf"; rm -f "$__lcf"; [ "$__lc" -eq 0 ] || echo "Exit code $__lc"; exit 0' EXIT
 trap 'trap - EXIT; rm -f "$__lcf"; exit 143' TERM INT HUP
 exec 8>&1 9>&2 >"$__lcf" 2>&1
@@ -196,11 +199,19 @@ buffers = {}  # tool_use_id -> (folder, file name) of a running Bash command's b
 
 
 def bash_prefix(hook):
-    """BASH_PREFIX with a buffer file name for this call, remembered so the file can be removed afterwards."""
+    """The line that reads the buffer script, with a buffer file name for this call, remembered so the
+    file can be removed afterwards. The script is written again when missing or out of date."""
     name = ".lc-output." + secrets.token_hex(8)
     if hook.get("tool_use_id"):
         buffers[hook["tool_use_id"]] = (hook.get("cwd") or ".", name)
-    return BASH_PREFIX.replace("NAME", name)
+    if not BUFFER_SCRIPT.exists() or BUFFER_SCRIPT.read_text(encoding="utf-8") != BUFFER_CODE:
+        BUFFER_SCRIPT.parent.mkdir(parents=True, exist_ok=True)
+        BUFFER_SCRIPT.write_text(BUFFER_CODE, encoding="utf-8", newline="\n")
+    try:  # ~ keeps the line short; the shell expands it
+        script = "~/" + BUFFER_SCRIPT.relative_to(Path.home()).as_posix()
+    except ValueError:
+        script = shlex.quote(BUFFER_SCRIPT.as_posix())
+    return f". {script} {name}\n"
 
 
 def remove_buffer(hook):
@@ -477,7 +488,7 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/style":
             self.send(200, {"style": style(), "default": DEFAULT_STYLE})
         elif self.path == "/watchlist":
-            self.send(200, {"watchlist": watchlist_text(), "detectors": [label for label, _ in DETECTORS]})
+            self.send(200, {"watchlist": watchlist_text(), "detectors": [d[0] for d in DETECTORS]})
         elif (file := page_file(self.path)) is not None:
             if file.suffix == ".html":
                 last_view[0] = self.path  # a page opened later shows the view used last

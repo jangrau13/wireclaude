@@ -1,6 +1,8 @@
-// The side display: what Claude Code may reach (ACCESS) and the decided items (HISTORY).
-import {Display, C, font} from "./display.js";
+// The side display: the moving map (MAP), what Claude Code may reach (ACCESS), the decided items
+// (HISTORY) and the flights finished (LOGBOOK).
+import {Display, C, font, ellipsis} from "./display.js";
 import {Doc, itemBlocks, KINDS, kindOf, SMALL} from "./doc.js";
+import {drawMap, wheelZoom} from "./map.js";
 
 const W = 1100, H = 1300, HEAD = 90, FOOT = 70, PAD = 32;
 const STATE = {allow: ["ALLOWED", C.green], ask: ["ASK", C.amber], deny: ["BLOCKED", C.red]};
@@ -48,10 +50,57 @@ function accessBlocks(a) {
   return out;
 }
 
+const ZOOMS = [2, 4, 6, 8];  // RANGE steps of the map
+
+// The access annunciators along the overhead panel's front edge: the widest place Claude Code may read,
+// the project folder and what lies in it, each lit by whether Claude Code may read it; clicking it
+// opens ACCESS on the side display.
+const TILES = 8;
+export class AccessStrip extends Display {
+  constructor() {
+    super(3200, 160);
+    this.tiles = [];
+  }
+  set(a) {
+    // The project folder, then what lies directly in it: its folders, and the files whose rules
+    // differ from the folder's. Coloured by reading: green readable, amber on asking, red blocked.
+    const short = s => ({allow: "OK", ask: "ASK", deny: "NO"}[s] || "?"), both = n => "READ " + short(n.read) + "  EDIT " + short(n.edit);
+    const t = a.tree, tiles = [{path: t.name.split("/").pop() + "/", text: both(t), state: t.read}];
+    // First, the widest place Claude Code may read, when a rule reaches beyond the project.
+    const depth = p => p.split("/").filter(Boolean).length, home = t.name.startsWith("~") ? a.root.slice(0, a.root.length - t.name.length + 1) : null;
+    const widest = a.outside.filter(o => o.kind === "allow" && o.action === "read").sort((x, y) => depth(x.path) - depth(y.path))[0];
+    if (widest && depth(widest.path) < depth(a.root))
+      tiles.unshift({path: (home && widest.path.startsWith(home) ? "~" + widest.path.slice(home.length) : widest.path) + "/",
+                     text: "READ OK: WIDEST", state: "allow"});
+    for (const n of t.children) tiles.push({path: n.name + (n.dir ? "/" : ""), text: both(n), state: n.read});
+    if (tiles.length > TILES) tiles.splice(TILES - 1, tiles.length, {path: "+" + (tiles.length - TILES + 1) + " MORE", text: "CLICK: ACCESS", state: "info"});
+    this.tiles = tiles;
+    this.dirty = true;
+  }
+  hover() { return true; }
+  draw(c) {
+    const w = this.lw / TILES;
+    this.tiles.forEach((t, i) => {
+      const color = t.state === "info" ? C.cyan : STATE[t.state] ? STATE[t.state][1] : C.grey, x = i * w + 8;
+      c.fillStyle = "#0a0d10"; c.fillRect(x, 8, w - 16, this.lh - 16);
+      c.strokeStyle = color; c.lineWidth = 5; c.strokeRect(x + 2.5, 10.5, w - 21, this.lh - 21);
+      c.font = font(44, true); c.fillStyle = C.white;
+      let path = t.path;  // a long path keeps its end, the part that names the folder
+      while (path.length > 4 && c.measureText(path).width > w - 50) path = "…" + path.slice(2);
+      c.fillText(path, x + 20, 70);
+      c.font = font(36, true); c.fillStyle = color;
+      c.fillText(ellipsis(c, t.text, w - 50), x + 20, 128);
+    });
+  }
+}
+
 export class SideDisplay extends Display {
   constructor() {
     super(W, H);
-    this.tab = "access";
+    this.tab = "map";
+    this.zoom = 4;
+    this.flight = null;  // {lat, lon, heading, pts, flown, cities, parked, places}
+    this.wx = "";  // live weather at the aircraft
     this.access = null;
     this.history = [];
     this.selected = null;  // a history item shown in full
@@ -102,15 +151,24 @@ export class SideDisplay extends Display {
     this.scroll[this.tab] = Math.max(0, Math.min(Math.max(0, doc.height - this.area.h), this.scroll[this.tab] + dy));
     this.dirty = true;
   }
-  wheel(dy) { this.scrollBy(dy); }
+  wheel(dy) {
+    if (this.tab !== "map") return this.scrollBy(dy);
+    wheelZoom(this, dy);
+  }
 
-  softLabels() { return ["ACCESS", this.tab === "detail" ? "BACK" : "HISTORY", "LOGBOOK", "PAGE UP", "PAGE DOWN"]; }
+  softLabels() {
+    return ["MAP", "ACCESS", this.tab === "detail" ? "BACK" : "HISTORY", "LOGBOOK", this.tab === "map" ? "RANGE" : "PAGE DOWN"];
+  }
   softKey(i) {
-    if (i === 0) this.tab = "access";
-    else if (i === 1) this.tab = "history";
-    else if (i === 2) this.tab = "logbook";
-    else if (i === 3) this.scrollBy(-this.area.h * 0.9);
-    else if (i === 4) this.scrollBy(this.area.h * 0.9);
+    if (i === 0) this.tab = "map";
+    else if (i === 1) this.tab = "access";
+    else if (i === 2) this.tab = "history";
+    else if (i === 3) this.tab = "logbook";
+    else if (this.tab === "map") this.zoom = ZOOMS.find(z => z > this.zoom) ?? ZOOMS[0];
+    else {  // page down, and back to the top after the end
+      const doc = this.docs[this.tab], end = doc && this.scroll[this.tab] >= doc.height - this.area.h - 1;
+      if (end) this.scroll[this.tab] = 0; else this.scrollBy(this.area.h * 0.9);
+    }
     this.dirty = true;
   }
 
@@ -126,14 +184,21 @@ export class SideDisplay extends Display {
   }
 
   draw(c) {
-    const names = {access: "CLAUDE CODE ACCESS", history: "HISTORY", logbook: "LOGBOOK", detail: "HISTORY ITEM #" + (this.selected && this.selected.id)};
+    const names = {map: "MAP", access: "CLAUDE CODE ACCESS", history: "HISTORY", logbook: "LOGBOOK",
+                   detail: "HISTORY ITEM #" + (this.selected && this.selected.id)};
     c.font = font(30, true);
     c.fillStyle = C.white;
     c.fillText(names[this.tab], PAD, 54);
+    if (this.tab === "map" && this.wx) {
+      c.font = font(22, true); c.fillStyle = C.cyan; c.textAlign = "right";
+      c.fillText(this.wx, W - PAD, 54);
+      c.textAlign = "left";
+    }
     c.fillStyle = C.line;
     c.fillRect(0, HEAD - 2, W, 2);
     const doc = this.docs[this.tab], a = this.area;
-    if (doc) {
+    if (this.tab === "map") drawMap(c, {x: 0, y: HEAD, w: W, h: H - HEAD - FOOT}, this.flight, this.zoom, 1);
+    else if (doc) {
       if (doc.width !== a.w) {
         doc.layout(a.w);
         this.scroll[this.tab] = Math.max(0, Math.min(Math.max(0, doc.height - a.h), this.scroll[this.tab]));
@@ -149,7 +214,7 @@ export class SideDisplay extends Display {
     this.softLabels().forEach((label, i) => {
       if (!label) return;
       const x = W * (i + 0.5) / 5;
-      const on = [this.tab === "access", this.tab === "history" || this.tab === "detail", this.tab === "logbook"][i];
+      const on = [this.tab === "map", this.tab === "access", this.tab === "history" || this.tab === "detail", this.tab === "logbook"][i];
       c.fillStyle = on ? C.magenta : C.cyan;
       c.fillText(label, x, H - 26);
       c.fillRect(x - 1, H - 14, 2, 14);

@@ -1,9 +1,10 @@
 // The world outside the windshield: sky, OpenStreetMap ground on a tour of cities, clouds, rain and
-// stars. Weather eases toward the target the review sets. Generated farmland lies under the map, so
-// the ground still looks right while tiles load or when the tile server cannot be reached.
+// stars. Weather eases toward the target set from the live weather and the review; day and night
+// follow the real sun. Under the map lies a plain plane in the haze colour, so nothing invented
+// shows while tiles load.
 import * as THREE from "three";
 
-const BASE = 80000, REPEAT = 20, R = 6378137, G = 9.81, DEG = Math.PI / 180;
+const BASE = 80000, R = 6378137, G = 9.81, DEG = Math.PI / 180;
 const rand = (() => { let s = 7; return () => (s = (s * 16807) % 2147483647) / 2147483647; })();
 const lerp = (a, b, t) => a + (b - a) * t;
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
@@ -68,6 +69,23 @@ export const ROUTES = [
     ["DUSSELDORF", 51.2277, 6.7735], ["ROTTERDAM", 51.9569, 4.4372]]},
   {name: "LONDON - PARIS", ...LOW, cities: [["LONDON", 51.47, -0.4543], ["CANTERBURY", 51.2802, 1.0789], ["DOVER", 51.1279, 1.3134],
     ["CALAIS", 50.9513, 1.8587], ["AMIENS", 49.8941, 2.2958], ["PARIS", 49.0097, 2.5479]]},
+  // Africa (added at the end, so the numbers of stored flights' routes stay the same)
+  {name: "CAIRO - NAIROBI", ...CRUISE, cities: [["CAIRO", 30.1219, 31.4056], ["LUXOR", 25.671, 32.7066], ["KHARTOUM", 15.5895, 32.5532],
+    ["MALAKAL", 9.5589, 31.6522], ["JUBA", 4.872, 31.6011], ["LODWAR", 3.1219, 35.6087], ["NAIROBI", -1.3192, 36.9278]]},
+  {name: "NAIROBI - CAPE TOWN", ...CRUISE, cities: [["NAIROBI", -1.3192, 36.9278], ["KILIMANJARO", -3.4294, 37.0745],
+    ["DODOMA", -6.1704, 35.7526], ["LILONGWE", -13.7894, 33.781], ["HARARE", -17.9318, 31.0928], ["GABORONE", -24.5552, 25.9182],
+    ["KIMBERLEY", -28.8028, 24.7652], ["CAPE TOWN", -33.9715, 18.6021]]},
+  {name: "CASABLANCA - DAKAR", ...CRUISE, cities: [["CASABLANCA", 33.3675, -7.59], ["MARRAKECH", 31.6069, -8.0363],
+    ["AGADIR", 30.325, -9.4131], ["LAAYOUNE", 27.1517, -13.2192], ["DAKHLA", 23.7183, -15.932], ["NOUADHIBOU", 20.9331, -17.03],
+    ["NOUAKCHOTT", 18.31, -15.9697], ["DAKAR", 14.67, -17.0733]]},
+  {name: "LAGOS - ADDIS ABABA", ...CRUISE, cities: [["LAGOS", 6.5774, 3.3212], ["ABUJA", 9.0068, 7.2632], ["GAROUA", 9.3359, 13.37],
+    ["SARH", 9.1444, 18.3744], ["NDELE", 8.4272, 20.6352], ["WAU", 7.7258, 27.975], ["MALAKAL", 9.5589, 31.6522],
+    ["GAMBELA", 8.1288, 34.5631], ["ADDIS ABABA", 8.9779, 38.7993]]},
+  {name: "ZURICH - NAIROBI", ...CRUISE, cities: [["ZURICH", 47.4647, 8.5492], ["MILAN", 45.4642, 9.19], ["ROME", 41.9028, 12.4964],
+    ["ATHENS", 37.9838, 23.7275], ["CAIRO", 30.1219, 31.4056], ["KHARTOUM", 15.5895, 32.5532], ["ADDIS ABABA", 8.9779, 38.7993],
+    ["NAIROBI", -1.3192, 36.9278]]},
+  {name: "NILE: LUXOR - ABU SIMBEL", ...LOW, cities: [["LUXOR", 25.671, 32.7066], ["EDFU", 24.9781, 32.8734],
+    ["KOM OMBO", 24.4521, 32.9284], ["ASWAN", 24.0889, 32.8998], ["LAKE NASSER", 23.0, 32.6], ["ABU SIMBEL", 22.376, 31.6117]]},
 ];
 // ---- great circles: the shortest path between two points on the globe, as airliners fly it ----
 const vec = (lat, lon) => [Math.cos(lat * DEG) * Math.cos(lon * DEG), Math.cos(lat * DEG) * Math.sin(lon * DEG), Math.sin(lat * DEG)];
@@ -113,6 +131,15 @@ export function destPoint([lat, lon], brg, d) {
   const f2 = Math.asin(Math.sin(f1) * Math.cos(w) + Math.cos(f1) * Math.sin(w) * Math.cos(brg));
   const l2 = l1 + Math.atan2(Math.sin(brg) * Math.sin(w) * Math.cos(f1), Math.cos(w) - Math.sin(f1) * Math.sin(f2));
   return [f2 / DEG, ((l2 / DEG + 540) % 360) - 180];
+}
+// The sun's direction (azimuth clockwise from north, elevation) at a place and time, to a fraction of a degree.
+export function sunAt(lat, lon, ms) {
+  const d = ms / 864e5 - 10957.5, g = (357.529 + 0.98560028 * d) * DEG;  // days from J2000, mean anomaly
+  const L = (280.459 + 0.98564736 * d + 1.915 * Math.sin(g) + 0.02 * Math.sin(2 * g)) * DEG, e = (23.439 - 3.6e-7 * d) * DEG;
+  const dec = Math.asin(Math.sin(e) * Math.sin(L)), ra = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L));
+  const H = (18.697374558 + 24.06570982441908 * d) * 15 * DEG + lon * DEG - ra, f = lat * DEG;
+  return {el: Math.asin(Math.sin(f) * Math.sin(dec) + Math.cos(f) * Math.cos(dec) * Math.cos(H)),
+          az: Math.atan2(-Math.sin(H), Math.tan(dec) * Math.cos(f) - Math.sin(f) * Math.cos(H))};
 }
 export const bearingOf = ([a, b], [c, d]) => bearing({lat: a, lon: b}, {lat: c, lon: d});
 export const distanceOf = ([a, b], [c, d]) => angle(vec(a, b), vec(c, d)) * R;
@@ -171,10 +198,61 @@ const RUNWAY = (() => {  // asphalt with threshold stripes, numbers left out, an
   t.anisotropy = 16;
   return t;
 })();
+// A rain veil: a soft grey curtain, densest under the cloud base, thinning toward the ground and at
+// its sides, with faint fall lines. Anchored at the bottom on the ground.
+const SHOWER = (() => {
+  const W = 256, H = 512, c = new OffscreenCanvas(W, H), g = c.getContext("2d");
+  const down = g.createLinearGradient(0, 0, 0, H);
+  down.addColorStop(0, "rgba(118,126,138,0)"); down.addColorStop(0.08, "rgba(118,126,138,0.8)");
+  down.addColorStop(0.6, "rgba(118,126,138,0.45)"); down.addColorStop(1, "rgba(118,126,138,0.12)");
+  g.fillStyle = down; g.fillRect(0, 0, W, H);
+  g.globalCompositeOperation = "destination-out";  // fall lines: thinner strands in the curtain
+  for (let i = 0; i < 160; i++) {
+    const x = rand() * W;
+    g.strokeStyle = "rgba(0,0,0," + (0.08 + rand() * 0.18) + ")"; g.lineWidth = 1 + rand() * 3;
+    g.beginPath(); g.moveTo(x, 0); g.lineTo(x - 18, H); g.stroke();
+  }
+  g.globalCompositeOperation = "destination-in";  // soft sides
+  const side = g.createLinearGradient(0, 0, W, 0);
+  side.addColorStop(0, "rgba(0,0,0,0)"); side.addColorStop(0.3, "rgba(0,0,0,1)");
+  side.addColorStop(0.7, "rgba(0,0,0,1)"); side.addColorStop(1, "rgba(0,0,0,0)");
+  g.fillStyle = side; g.fillRect(0, 0, W, H);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+})();
+// What each kind of named place looks like on its pin: [font, colour].
+export const PLACE_STYLE = {
+  city: ["bold 40px B612, sans-serif", "#ffffff"], town: ["bold 34px B612, sans-serif", "#e3e9ee"],
+  village: ["30px B612, sans-serif", "#cdd6de"], river: ["italic bold 32px B612, sans-serif", "#8fd3ff"],
+  lake: ["italic bold 32px B612, sans-serif", "#8fd3ff"], peak: ["bold 32px B612, sans-serif", "#ffd28a"],
+  volcano: ["bold 32px B612, sans-serif", "#ff9b7a"], island: ["bold 32px B612, sans-serif", "#b9f0c0"],
+  park: ["bold 32px B612, sans-serif", "#8fe39a"],
+};
+// A place name on a pin, anchored at the bottom so the pin's dot sits on the place.
+function labelTexture(name, kind) {
+  const [f, color] = PLACE_STYLE[kind] || PLACE_STYLE.city, m = new OffscreenCanvas(1, 1).getContext("2d");
+  m.font = f;
+  const w = Math.ceil(m.measureText(name).width) + 24, c = new OffscreenCanvas(w, 128), g = c.getContext("2d");
+  g.font = f; g.textAlign = "center"; g.lineJoin = "round";
+  g.lineWidth = 8; g.strokeStyle = "rgba(0,0,0,0.8)"; g.strokeText(name, w / 2, 44);
+  g.fillStyle = color; g.fillText(name, w / 2, 44);
+  g.fillStyle = "rgba(0,0,0,0.8)"; g.fillRect(w / 2 - 3, 56, 6, 60);
+  g.beginPath(); g.arc(w / 2, 119, 8, 0, 6.3); g.fill();
+  g.fillStyle = color; g.fillRect(w / 2 - 1, 57, 2, 58);
+  g.beginPath(); g.arc(w / 2, 119, 5, 0, 6.3); g.fill();
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
 class OsmGround {
   constructor(scene) {
     this.group = new THREE.Group();
     scene.add(this.group);
+    this.labels = new Map();  // OSM id -> place name on the ground
+    this.labelRange = 30000;
+    this.night = 0;
+    this.onOverfly = () => {};
     this.tiles = new Map();
     this.queue = [];
     this.loading = 0;
@@ -189,12 +267,57 @@ class OsmGround {
       for (const t of this.tiles.values()) this.drop(t);
       this.tiles.clear();
       this.queue = [];
+      for (const m of this.labels.values()) this.dropLabel(m);
+      this.labels.clear();
     }
     this.k = Math.cos(lat * DEG);  // Mercator stretches distances by 1/cos(latitude)
     this.mx0 = R * lon * DEG;
     this.my0 = R * Math.log(Math.tan(Math.PI / 4 + lat * DEG / 2));
     for (const t of this.tiles.values()) this.place(t);
-    for (const m of this.markers || []) this.place(m);
+    for (const m of [...this.markers || [], ...this.labels.values(), ...this.showers || []]) this.place(m);
+  }
+
+  // Rain where the weather radar finds it, at its real place: {lat, lon, mm, code}. Each cell is a
+  // cluster of dark clouds with its base at 1.6 km and a rain veil below; a thunderstorm's clouds
+  // tower to 9 km.
+  setShowers(list, cloudMap) {
+    for (const m of this.showers || []) { this.group.remove(m.mesh); m.mesh.material.dispose(); }
+    this.showers = [];
+    const add = (lat, lon, map, w, h, y, opacity, color) => {
+      const mesh = new THREE.Sprite(new THREE.SpriteMaterial({map, color, transparent: true, depthWrite: false, fog: true, opacity}));
+      mesh.center.set(0.5, 0);
+      mesh.scale.set(w, h, 1);
+      Object.assign(mesh.userData, {opacity, y});
+      this.group.add(mesh);
+      const m = {marker: true, mesh, lat, lon};
+      this.place(m);
+      this.showers.push(m);
+    };
+    for (const w of list) {
+      const storm = w.code >= 95, heavy = storm || w.mm >= 2;
+      add(w.lat, w.lon, SHOWER, 7000, 1700, 0, heavy ? 0.8 : 0.5, "#ffffff");
+      for (let i = 0; i < (storm ? 9 : 5); i++) {
+        const [lat, lon] = destPoint([w.lat, w.lon], rand() * 6.3, rand() * 3500), k = 2600 + rand() * 2200;
+        add(lat, lon, cloudMap, k * 1.5, k, storm ? 1200 + i * 800 : 1300 + rand() * 600, 0.95, storm ? "#4d535c" : "#6d747d");
+      }
+    }
+  }
+
+  // City and town names stand up from the map at a constant size on screen, larger when near.
+  addLabel(id, name, lat, lon, kind = "city") {
+    if (this.labels.has(id)) return;
+    const map = labelTexture(name, kind), mesh = new THREE.Sprite(new THREE.SpriteMaterial(
+      {map, sizeAttenuation: false, depthWrite: false, fog: false, transparent: true, opacity: 0}));
+    mesh.center.set(0.5, 0);
+    this.group.add(mesh);
+    const m = {marker: true, mesh, lat, lon, name, kind, aspect: map.image.width / map.image.height};
+    this.place(m);
+    this.labels.set(id, m);
+  }
+  dropLabel(m) {
+    this.group.remove(m.mesh);
+    m.mesh.material.map.dispose();
+    m.mesh.material.dispose();
   }
 
   localOf(lat, lon) {
@@ -274,6 +397,21 @@ class OsmGround {
       if (t.mesh.material.map && t.mesh.material.opacity < 1) t.mesh.material.opacity = Math.min(1, t.mesh.material.opacity + 0.05);
     }
     for (const m of this.markers || []) m.mesh.position.y = 4 * gap;
+    for (const m of this.showers || []) {  // at their height, darker at night
+      m.mesh.position.y = m.mesh.userData.y + 5 * gap;
+      m.mesh.material.opacity = m.mesh.userData.opacity * (1 - this.night * 0.5);
+    }
+    const range = this.labelRange, overhead = Math.max(2500, this.alt * 0.4);
+    for (const [id, m] of this.labels) {
+      const d = Math.hypot(m.mesh.position.x - x, m.mesh.position.z - z);
+      if (d > range * 1.5) { this.dropLabel(m); this.labels.delete(id); continue; }
+      const h = 0.045 * (1 + 0.6 * Math.max(0, 1 - d / (range * 0.2)));
+      m.mesh.scale.set(h * m.aspect, h, 1);
+      m.mesh.position.y = 5 * gap;
+      m.mesh.material.opacity = Math.min(1, Math.max(0, (range - d) / (range * 0.2)));
+      m.mesh.visible = m.mesh.material.opacity > 0.01;
+      if (d < overhead && !m.passed) { m.passed = true; this.onOverfly(m.name); }
+    }
     this.group.position.set(-x, -(this.alt + EYE), -z);
   }
 
@@ -287,37 +425,10 @@ class OsmGround {
       tile.mesh.material.map = tex;
       tile.mesh.material.needsUpdate = true;
       tile.mesh.visible = true;
-    }, undefined, () => { this.loading--; this.failed++; });  // after repeated failures, the farmland stays
+    }, undefined, () => { this.loading--; this.failed++; });  // after repeated failures, the plain ground stays
   }
 }
 
-// Farmland under the map: fields, woods, roads, a river and villages.
-function landTexture() {
-  const N = 1024, c = new OffscreenCanvas(N, N), g = c.getContext("2d");
-  const fields = ["#6b8f3e", "#7fa04a", "#5a7d34", "#9bb35a", "#c9b45a", "#b8a24e", "#8a6a43", "#7b5d3a", "#6f8a45"];
-  g.fillStyle = "#5d7a3a"; g.fillRect(0, 0, N, N);
-  for (let y = 0; y < N;) {
-    const h = 25 + rand() * 65;
-    for (let x = 0; x < N;) {
-      const w = 30 + rand() * 100;
-      g.fillStyle = fields[Math.floor(rand() * fields.length)];
-      g.fillRect(x, y, Math.min(w, N - x), Math.min(h, N - y));
-      x += w;
-    }
-    y += h;
-  }
-  for (let i = 0; i < 20; i++) {
-    const x = rand() * N, y = rand() * N, r = 20 + rand() * 55;
-    g.fillStyle = "#2f4a24";
-    for (let k = 0; k < 30; k++) { g.beginPath(); g.arc(x + (rand() - 0.5) * r * 1.6, y + (rand() - 0.5) * r * 1.6, 4 + rand() * 11, 0, 6.3); g.fill(); }
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.repeat.set(REPEAT, REPEAT);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 16;
-  return t;
-}
 
 function cloudTexture() {
   const c = new OffscreenCanvas(256, 256), g = c.getContext("2d");
@@ -361,7 +472,7 @@ const COL = {
 export class World {
   constructor(scene, aircraft) {
     this.scene = scene;
-    this.weather = {clouds: 0.15, fog: 0, rain: 0, night: 0};
+    this.weather = {clouds: 0, low: 0, mid: 0, high: 0, fog: 0, rain: 0};  // cover and amounts, 0 to 1
     this.target = {...this.weather};
     this.uniforms = {
       top: {value: new THREE.Color()}, horizon: {value: new THREE.Color()}, below: {value: new THREE.Color("#55605a")},
@@ -372,8 +483,7 @@ export class World {
     this.sky.renderOrder = -1;
     scene.add(this.sky);
 
-    this.land = landTexture();
-    this.base = new THREE.Mesh(new THREE.PlaneGeometry(BASE, BASE), new THREE.MeshLambertMaterial({map: this.land}));
+    this.base = new THREE.Mesh(new THREE.PlaneGeometry(BASE, BASE), new THREE.MeshLambertMaterial({color: "#7d8a8c"}));
     this.base.rotation.x = -Math.PI / 2;
     scene.add(this.base);
     this.osm = new OsmGround(scene);
@@ -419,15 +529,21 @@ export class World {
     this.onArrive = () => {};  // (waypoint passed, next waypoint)
     this.onPhase = () => {};  // (phase name) TAKEOFF, CLIMB, CRUISE, DESCENT, APPROACH, LANDING, PARKED
     this.onLand = () => {};  // (logbook entry) once the aircraft stops at the destination
-    this.travel = {x: 0, z: 0};  // distance flown, for the farmland under the map
+    this.onOverfly = name => {};  // a city or town passed overhead
+    this.osm.onOverfly = name => this.onOverfly(name);
+    this.night = 0;
+    this.placesWait = 0;
     this.roll = 0; this.pitch = 0; this.heading = 0; this.alt = 0; this.speed = 0;
     this.osm.levels = GROUND_LEVELS;
-    for (const s of this.clouds) {  // clouds at fixed heights: above on the ground, below at cruise
-      s.userData.y = 1200 + rand() * 3800;
+    // Clouds in the three layers weather models report: low (up to 2 km), middle (2 to 6 km) and high
+    // (above 6 km, thin and flat). How many show in each layer follows that layer's live cover.
+    this.clouds.forEach((s, i) => {
+      const layer = s.userData.layer = i % 3;
+      s.userData.y = [600 + rand() * 1400, 2500 + rand() * 3500, 7000 + rand() * 3000][layer];
       s.position.set((rand() - 0.5) * CLOUDS, 0, (rand() - 0.5) * CLOUDS);
       const k = 700 + rand() * 1900;
-      s.scale.set(k * 1.6, k, 1);
-    }
+      s.scale.set(k * (layer === 2 ? 2.6 : 1.6), k * (layer === 2 ? 0.35 : 1), 1);
+    });
   }
 
   get routeName() { return this.plan.name; }
@@ -441,7 +557,7 @@ export class World {
   }
 
   // Fly a plan: {route, name, alt, speed, cities, start, departed, runways}. cities run from the
-  // departure runway (or the present position, for a route joined in flight) to the arrival runway.
+  // departure runway to the arrival runway; start, when set, is the height and speed at the first point.
   // The same plan always gives the same flight, so a stored plan resumes exactly.
   load(plan) {
     this.plan = plan;
@@ -486,6 +602,60 @@ export class World {
                  arrived: p.departed + (end.t0 + end.dt) * 1000, km: Math.round(this.path.total / 1000)});
   }
 
+  // The flight path as n + 1 points [lat, lon], evenly spaced.
+  track(n = 400) {
+    return Array.from({length: n + 1}, (_, i) => { const p = pointAt(this.path, this.path.total * i / n); return [p.lat, p.lon]; });
+  }
+
+  // Named places and landscape around the aircraft from OpenStreetMap through Overpass, asked again
+  // after a third of the range is flown: cities and towns, villages when low, mountain peaks and
+  // volcanoes with their height, and islands, within 150 km at cruise and 30 km lower; rivers and lakes
+  // within 30 km. The nearest (for peaks the highest) of each kind, so the sky does not fill with names.
+  places() {
+    const high = this.alt > 3000, range = high ? 150000 : 30000, last = this.placesAt;
+    this.osm.labelRange = range;
+    if (this.placesBusy || Date.now() < this.placesWait
+        || (last && last.high === high && distanceOf([last.lat, last.lon], [this.lat, this.lon]) < range / 3)) return;
+    this.placesBusy = true;
+    this.placesAt = {lat: this.lat, lon: this.lon, high};
+    const here = [this.lat, this.lon], near = r => "(around:" + r + "," + this.lat.toFixed(3) + "," + this.lon.toFixed(3) + ");";
+    const around = near(range), water = near(30000);  // rivers and lakes are many shapes: the near ones only, so Overpass keeps up
+    // Places first; the landscape after, so a slow or failed landscape answer leaves the places shown.
+    const queries = ["node[\"place\"~\"^(city|town" + (high ? "" : "|village") + ")$\"]" + around,
+      "node[\"natural\"~\"^(peak|volcano)$\"][\"name\"](if: number(t[\"ele\"]) > " + (high ? 1500 : 500) + ")" + around
+      + "way[\"waterway\"=\"river\"][\"name\"]" + water + "way[\"natural\"=\"water\"][\"name\"]" + water
+      + "relation[\"natural\"=\"water\"][\"name\"]" + water + "node[\"place\"~\"^(island|archipelago)$\"][\"name\"]" + around];
+    const KEEP = {city: 99, town: high ? 25 : 30, village: 20, river: 10, lake: 8, peak: 8, volcano: 4, island: 6, park: 4};
+    const ask = q => fetch("https://overpass-api.de/api/interpreter",
+                           {method: "POST", body: "data=" + encodeURIComponent("[out:json][timeout:40];(" + q + ");out center tags;")})
+      .then(r => (r.ok ? r.json() : Promise.reject(new Error(r.status))));
+    const show = data => {
+        const found = {};
+        for (const e of data.elements) {
+          const t = e.tags || {}, name = t["name:en"] || t.name, at = e.center || e;
+          const kind = t.place === "city" || t.place === "town" || t.place === "village" ? t.place
+            : t.natural === "peak" || t.natural === "volcano" ? t.natural : t.waterway ? "river" : t.natural === "water" ? "lake"
+            : t.boundary === "national_park" ? "park" : "island";
+          if (!name || at.lat == null) continue;
+          const ele = parseFloat(t.ele), text = (kind === "peak" || kind === "volcano" ? "▲ " : kind === "river" ? "≈ " : "")
+            + name.toUpperCase() + (ele ? " " + Math.round(ele) + " M" : "");
+          // A river is many ways under a single name: keep the stretch nearest the aircraft.
+          (found[kind] ||= []).push({id: kind === "river" ? "river:" + name : e.type + e.id, text, lat: at.lat, lon: at.lon, kind,
+                                      d: distanceOf(here, [at.lat, at.lon]), ele: ele || 0});
+        }
+        for (const [kind, list] of Object.entries(found)) {
+          const seen = new Set();
+          list.sort((a, b) => (kind === "peak" || kind === "volcano" ? b.ele - a.ele : a.d - b.d))
+            .filter(p => !seen.has(p.id) && seen.add(p.id)).slice(0, KEEP[kind] || 5)
+            .forEach(p => this.osm.addLabel(p.id, p.text, p.lat, p.lon, kind));
+        }
+    };
+    ask(queries[0]).then(show)
+      .then(() => ask(queries[1]).then(show, () => {}))  // without the landscape, the places stay
+      .catch(() => { this.placesAt = null; this.placesWait = Date.now() + 60000; })  // try again in a minute
+      .finally(() => { this.placesBusy = false; });
+  }
+
   respawn(i, anywhere) {
     const x = (rand() - 0.5) * 14, y = -3 + rand() * 9, z = anywhere ? -2 - rand() * 40 : -42;
     this.drops.set([x, y, z, x - 0.05, y - 0.25, z + 0.9], i * 6);
@@ -514,9 +684,6 @@ export class World {
     };
     const want2 = PITCH[p.phase] + (airborne && !still ? Math.sin(time * 0.11) * 0.006 : 0);
     this.pitch += (want2 - this.pitch) * (1 - Math.exp(-dt * 2));
-    const d = this.speed * dt;
-    this.travel.x += Math.sin(this.heading) * d;
-    this.travel.z -= Math.cos(this.heading) * d;
     this.lat = p.lat; this.lon = p.lon;
     [this.x, this.z] = this.osm.localOf(this.lat, this.lon);
     if (Math.hypot(this.x, this.z) > RECENTRE) {  // move the map origin under the aircraft; loaded tiles stay
@@ -529,39 +696,44 @@ export class World {
     this.fly(dt, time, still);
     const w = this.weather, k = still ? 1 : 1 - Math.exp(-dt * 0.8);
     for (const key of Object.keys(w)) w[key] = lerp(w[key], this.target[key], k);
+    this.places();
+    // The real sun for the aircraft's place and time: dark below 8 degrees under the horizon, full day
+    // above 2 degrees over it.
+    const sun = sunAt(this.lat, this.lon, Date.now()), el = sun.el / DEG, up = Math.min(1, Math.max(0, el / 4 + 0.25));
+    this.uniforms.sunDir.value.set(Math.sin(sun.az) * Math.cos(sun.el), Math.sin(sun.el), -Math.cos(sun.az) * Math.cos(sun.el));
+    this.sun.position.copy(this.uniforms.sunDir.value).multiplyScalar(100);
+    const night = this.night = 1 - Math.min(1, Math.max(0, (el + 8) / 10));
     const fog = w.fog;
     const over = Math.min(1, w.clouds * w.clouds * 0.6 + w.rain), {top, horizon} = this.uniforms;
-    top.value.copy(COL.top[0]).lerp(COL.top[1], over).lerp(COL.top[2], fog * 0.9).lerp(COL.top[3], w.night);
-    horizon.value.copy(COL.horizon[0]).lerp(COL.horizon[1], over).lerp(COL.horizon[2], fog).lerp(COL.horizon[3], w.night);
+    top.value.copy(COL.top[0]).lerp(COL.top[1], over).lerp(COL.top[2], fog * 0.9).lerp(COL.top[3], night);
+    horizon.value.copy(COL.horizon[0]).lerp(COL.horizon[1], over).lerp(COL.horizon[2], fog).lerp(COL.horizon[3], night);
     this.uniforms.below.value.copy(horizon.value).multiplyScalar(0.7);
-    this.uniforms.sunAmount.value = (1 - over) * (1 - fog) * (1 - w.night);
+    this.uniforms.sunAmount.value = (1 - over) * (1 - fog) * (1 - night) * up;
     this.scene.fog.color.copy(horizon.value);
     // Haze thins with height: tens of kilometres of view near the ground, hundreds at cruise.
     const clear = lerp(4e-5, 5e-6, Math.min(1, this.alt / 10000));
     this.scene.fog.density = lerp(lerp(clear, clear * 3, w.rain), 1.3e-3, fog);
-    this.hemi.intensity = lerp(lerp(1.4, 0.75, over), 0.06, w.night);
-    this.sun.intensity = lerp(2.2 * (1 - over * 0.7), 0.03, w.night);
-    this.stars.material.opacity = w.night * (1 - over) * (1 - fog);
-    this.cloudMat.color.setRGB(1, 1, 1).lerp(new THREE.Color("#5c636b"), w.rain).lerp(new THREE.Color("#1a1d24"), w.night);
+    this.hemi.intensity = lerp(lerp(1.4, 0.75, over), 0.06, night);
+    this.sun.intensity = lerp(2.2 * (1 - over * 0.7), 0.03, night) * up;
+    this.stars.material.opacity = night * (1 - over) * (1 - fog);
+    this.cloudMat.color.setRGB(1, 1, 1).lerp(new THREE.Color("#5c636b"), w.rain).lerp(new THREE.Color("#3c4350"), night);  // moonlit grey at night
     this.rain.material.opacity = w.rain * 0.55;
 
-    // The ground stays put and the aircraft moves over it; the farmland repeats under the map out to
-    // the horizon. Map detail follows the height, with a margin so it does not switch back and forth.
-    const k2 = Math.min(12, Math.max(1, (this.alt + 500) / 1000));
-    this.base.scale.setScalar(k2);
-    this.land.repeat.setScalar(REPEAT * k2);
+    // The ground stays put and the aircraft moves over it; the plain plane reaches out to the horizon
+    // under the map. Map detail follows the height, with a margin so it does not switch back and forth.
+    this.base.scale.setScalar(Math.min(12, Math.max(1, (this.alt + 500) / 1000)));
     this.base.position.y = -(this.alt + EYE);
-    this.land.offset.set(this.travel.x * REPEAT / BASE % 1, -this.travel.z * REPEAT / BASE % 1);
     const L = this.osm.levels;
     if (this.alt < 300) this.osm.levels = GROUND_LEVELS;
     else if (this.alt > 6000) this.osm.levels = HIGH_LEVELS;
     else if ((L === GROUND_LEVELS && this.alt > 600) || (L === HIGH_LEVELS && this.alt < 4000)) this.osm.levels = LEVELS;
     this.osm.alt = this.alt;
+    this.osm.night = night;
     this.osm.update(this.x, this.z);
     const fx = Math.sin(this.heading), fz = -Math.cos(this.heading), d = this.speed * dt, S = CLOUDS;
-    const shown = Math.round(10 + w.clouds * 150);
+    const cover = [w.low, w.mid, w.high], per = this.clouds.length / 3;
     this.clouds.forEach((s, i) => {
-      s.visible = i < shown;
+      s.visible = Math.floor(i / 3) < cover[s.userData.layer] * per;
       s.position.y = s.userData.y - this.alt - EYE;
       s.position.x -= fx * d;
       s.position.z -= fz * d;

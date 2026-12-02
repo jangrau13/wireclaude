@@ -1,5 +1,6 @@
-// The FMS on the pedestal: two pages that edit the command-explanation instructions and the private
-// watch list. Typing on the keyboard or on the keypad edits the page; SAVE stores it on the server.
+// The FMS on the pedestal: pages that edit the command-explanation instructions and the private
+// watch list (SAVE stores them on the server), and pages that choose the flight: ROUTE SELECT,
+// DIRECT FLIGHT and FLIGHT TIME.
 import {Display, C, font, measure, ellipsis} from "./display.js";
 import {Editor} from "./editor.js";
 
@@ -34,6 +35,10 @@ export class Fms extends Display {
     this.geocode = async () => null;  // set by the game: text -> [name, lat, lon] or null
     this.describe = () => "";  // set by the game: (from, to) -> "6400 KM  7H05"
     this.onDirect = () => {};  // (from, to): fly it
+    // FLIGHT TIME page: type how long to fly; the game suggests routes and direct flights that take about that long.
+    this.want = null;  // hours asked for
+    this.suggestions = [];  // [{name, hours, km, via, pick}]
+    this.suggest = () => [];  // set by the game: hours -> suggestions, closest first
     measure.font = font(SIZE, false, true);
     this.cw = measure.measureText("MMMMMMMMMM").width / 10;
     this.cols = Math.floor((W - 60) / this.cw);
@@ -78,8 +83,24 @@ export class Fms extends Display {
     this.direct[which] = place || {missing: text};
   }
 
+  // Hours from "8", "7.5", "7:30" or "7H30".
+  setWant() {
+    const m = /^(\d+)(?:[.,](\d+)|[:H](\d{1,2}))?H?$/.exec(this.pad.trim());
+    this.pad = "";
+    if (!m) { this.want = null; this.suggestions = []; return; }
+    this.want = Number(m[1]) + (m[2] ? Number("0." + m[2]) : m[3] ? Number(m[3]) / 60 : 0);
+    this.suggestions = this.suggest(this.want).slice(0, 4);
+  }
+
   key(e) {
     if (e.key === "Escape") return false;
+    if (this.page === "time") {
+      if (e.key === "Backspace") this.pad = this.pad.slice(0, -1);
+      else if (e.key === "Enter") this.setWant();
+      else if (/^[0-9.,:hH]$/.test(e.key)) this.pad = (this.pad + e.key.toUpperCase()).slice(0, 8);
+      else return false;
+      return true;
+    }
     if (this.page === "direct") {
       if (e.key === "Backspace") this.pad = this.pad.slice(0, -1);
       else if (e.key === "Enter") this.setPlace(Array.isArray(this.direct.from) ? "to" : "from");
@@ -87,7 +108,8 @@ export class Fms extends Display {
       else return false;
       return true;
     }
-    if (this.page === "route") {  // 1 to 5 choose a route on this page; arrows turn pages
+    if (this.page === "route") {  // 1 to 5 choose a route on this page; arrows turn pages; T for FLIGHT TIME
+      if (e.key === "t" || e.key === "T") { this.page = "time"; return true; }
       if (["ArrowRight", "ArrowDown", "PageDown"].includes(e.key)) { this.turnPage(1); return true; }
       if (["ArrowLeft", "ArrowUp", "PageUp"].includes(e.key)) { this.turnPage(-1); return true; }
       const row = Number(e.key) - 1;
@@ -104,14 +126,18 @@ export class Fms extends Display {
   // Line select keys beside the display: on the route page they choose a route; on the edit pages,
   // the bottom pair is <DFLT and SAVE>.
   lsk(side, row) {
-    if (this.page === "direct") {
+    if (this.page === "time") {
+      if (side < 0 && row === 0) this.setWant();
+      else if (side < 0 && row >= 1 && row <= 4 && this.suggestions[row - 1]) this.suggestions[row - 1].pick();
+      else if (side < 0 && row === 5) this.page = "route";
+    } else if (this.page === "direct") {
       if (side < 0 && row < 2) this.setPlace(row === 0 ? "from" : "to");
       else if (side < 0 && row === 5) this.page = "route";
       else if (side > 0 && row === 5 && this.ready) this.onDirect(this.direct.from, this.direct.to);
     } else if (this.page === "route") {
       if (side < 0 && row === 5) this.page = "direct";
       else if (side < 0) this.choose(row);
-      else if (row === 5 && this.flying) this.onContinue();
+      else if (row === 5) { if (this.flying) this.onContinue(); else this.page = "time"; }
     } else if (row === 5) this.press(side < 0 ? "DFLT" : "SAVE");
   }
 
@@ -122,9 +148,10 @@ export class Fms extends Display {
     if (label === "EXPL") { this.page = "explain"; return; }
     if (label === "WATCH") { this.page = "watch"; return; }
     if (label === "PREV" || label === "NEXT") { if (this.page === "route") this.turnPage(label === "NEXT" ? 1 : -1); return; }
-    if (this.page === "direct") {  // the keypad types into the scratchpad
+    if (this.page === "direct" || this.page === "time") {  // the keypad types into the scratchpad
       if (label === "CLR") this.pad = this.pad.slice(0, -1);
       else if (label === "ENTER") this.key({key: "Enter"});
+      else if (this.page === "time") { if (/^[0-9.H]$/.test(label)) this.pad = (this.pad + label).slice(0, 8); }
       else if (label === "SP") this.pad += " ";
       else if (label.length === 1) this.pad = (this.pad + label).slice(0, 40);
       return;
@@ -143,6 +170,7 @@ export class Fms extends Display {
 
   pointer(x, y) {
     if (this.page === "direct") return;  // the keys beside the display work this page
+    if (this.page === "time") { const row = Math.round((y - ROW0) / ROW); if (row >= 1 && row <= 5) this.lsk(-1, row); return; }
     if (this.page === "route") {
       const row = Math.round((y - ROW0) / ROW);
       return row === 5 ? this.lsk(x < W / 2 ? -1 : 1, 5) : this.choose(row);
@@ -152,6 +180,7 @@ export class Fms extends Display {
   }
   hover(x, y) {
     if (this.page === "direct") return false;
+    if (this.page === "time") { const row = Math.round((y - ROW0) / ROW); return row === 5 || (row >= 1 && row <= 4 && !!this.suggestions[row - 1]); }
     if (this.page === "route") { const i = Math.round((y - ROW0) / ROW); return i === 5 || (i >= 0 && i < 5 && this.routePage * 5 + i < this.routes.length); }
     return y >= TOP && y <= TOP + ROWS * SIZE * 1.4;
   }
@@ -185,14 +214,48 @@ export class Fms extends Display {
     c.font = font(26, true); c.fillStyle = C.cyan;
     c.fillText("<DIRECT: ANY PLACE", 24, ROW0 + 5 * ROW + 10);
     c.font = font(18); c.fillStyle = C.grey;
-    c.fillText("PREV / NEXT OR ARROWS: MORE ROUTES", 24, ROW0 + 5 * ROW + 40);
+    c.fillText("PREV / NEXT: MORE ROUTES   T: BY FLIGHT TIME", 24, ROW0 + 5 * ROW + 40);
+    c.textAlign = "right"; c.font = font(26, true);
     if (this.flying) {
-      c.textAlign = "right"; c.font = font(26, true); c.fillStyle = C.green;
+      c.fillStyle = C.green;
       c.fillText("CONTINUE>", W - 24, ROW0 + 5 * ROW + 10);
       c.font = font(18, false, true); c.fillStyle = C.grey;
-      c.fillText(ellipsis(c, this.flying, W / 2), W - 24, ROW0 + 5 * ROW + 40);
-      c.textAlign = "left";
+      c.fillText(ellipsis(c, this.flying, W / 2 - 60), W - 24, ROW0 + 5 * ROW + 40);
+    } else {
+      c.fillStyle = C.cyan; c.fillText("BY TIME>", W - 24, ROW0 + 5 * ROW + 10);
     }
+    c.textAlign = "left";
+  }
+
+  // FLIGHT TIME: the hours asked for beside 1L, the closest routes and direct flights beside 2L to 5L.
+  drawTime(c, time) {
+    const hm = h => Math.floor(h) + "H" + String(Math.round(h % 1 * 60)).padStart(2, "0");
+    c.font = font(30, true); c.textAlign = "center"; c.fillStyle = C.white;
+    c.fillText("FLIGHT TIME", W / 2, 44);
+    c.textAlign = "left";
+    c.font = font(22); c.fillStyle = C.grey; c.fillText("HOW LONG TO FLY", 24, ROW0 - 20);
+    c.font = font(30, true); c.fillStyle = this.want ? C.green : C.cyan;
+    c.fillText(this.want ? "<" + hm(this.want) : "<□□H□□", 24, ROW0 + 14);
+    if (!this.want) {
+      c.font = font(20); c.fillStyle = C.grey;
+      c.fillText("Type the hours, such as 8, 7.5 or 7:30, then ENTER.", 24, ROW0 + ROW + 10);
+      c.fillText("Suggests routes and direct flights to capitals that take about that long.", 24, ROW0 + ROW + 40);
+    }
+    this.suggestions.forEach((s, i) => {
+      const y = ROW0 + (i + 1) * ROW;
+      c.textAlign = "right"; c.font = font(24, true); c.fillStyle = C.white;
+      c.fillText(hm(s.hours), W - 24, y + 10);
+      c.textAlign = "left"; c.font = font(28, true); c.fillStyle = C.cyan;
+      c.fillText(ellipsis(c, "<" + s.name, W - 200), 24, y + 10);
+      c.font = font(20, false, true); c.fillStyle = C.grey;
+      c.fillText(ellipsis(c, s.km + " KM  " + s.via, W - 60), 48, y + 42);
+    });
+    if (this.want && !this.suggestions.length) { c.font = font(22); c.fillStyle = C.amber; c.fillText("NOTHING CLOSE TO THAT TIME", 24, ROW0 + ROW + 10); }
+    c.fillStyle = C.line; c.fillRect(20, H - 96, W - 40, 2);
+    c.font = font(26, true); c.fillStyle = C.cyan; c.fillText("<ROUTES", 24, ROW0 + 5 * ROW + 10);
+    c.fillStyle = C.line; c.fillRect(20, H - 40, W - 40, 2);  // scratchpad
+    c.font = font(28, false, true); c.fillStyle = C.white;
+    c.fillText(this.pad + (Math.floor(time * 2) % 2 ? "_" : ""), 24, H - 10);
   }
 
   drawDirect(c, time) {
@@ -227,6 +290,7 @@ export class Fms extends Display {
 
   draw(c, time) {
     if (this.page === "direct") return this.drawDirect(c, time);
+    if (this.page === "time") return this.drawTime(c, time);
     if (this.page === "route") return this.drawRoutes(c);
     const ed = this.editor, rows = ed.rows(this.cols), lh = SIZE * 1.4;
     ed.scrollTo(rows, ROWS);

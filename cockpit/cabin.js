@@ -1,4 +1,4 @@
-// The cabin, modelled in 3D: main panel with three displays and a standby instrument, a curved glare
+// The cabin, modelled in 3D: main panel with four displays and a standby instrument, a curved glare
 // shield with lit push buttons, windshield frame, overhead panel, side console with the side display,
 // pedestal with the FMS and thrust levers, and a sidestick.
 // Positions are metres in aircraft space: x right, y up, -z forward; the pilot's eye is at (0, 1.2, 0.15).
@@ -26,6 +26,9 @@ const PANEL = mat("#4a5159", 0.72, 0.12, FINE, 0.25), SHIELD = mat("#1d1f22", 0.
       BEZEL = mat("#2b2e33", 0.45, 0.3), FRAME = mat("#3b4148", 0.6, 0.2, FINE, 0.2), TRIM = mat("#626a73", 0.5, 0.3),
       KEYCAP = mat("#24272b", 0.45, 0.2), LINING = mat("#8b8f93", 0.9, 0, COARSE, 0.6), METAL = mat("#9aa1a8", 0.3, 0.8),
       RUBBER = mat("#121314", 0.9, 0, FINE, 0.5);
+// The cabin structure is half see-through, so the ground below and ahead shows through it; displays,
+// bezels and keys stay solid.
+for (const m of [PANEL, SHIELD, FRAME, LINING, RUBBER]) Object.assign(m, {transparent: true, opacity: 0.5});
 
 // Printed white lettering on the panel, like the placards beside real instruments.
 function placard(text, w) {  // w metres wide, an eighth of that tall
@@ -167,8 +170,9 @@ export class Cabin {
     this.mounts.eicas = mount(displays.eicas, 0.30, 0.367, -0.53, 0.03);
     this.mounts.nd = mount(displays.nd, 0.30, 0.367, 0.53, 0.03);
     this.mounts.standby = mount(displays.standby, 0.1, 0.1, 0.84, 0.1);
+    this.mounts.map = mount(displays.map, 0.22, 0.3, -0.845, 0);
     for (const [text, x, y, w] of [["EICAS", -0.53, 0.245, 0.12], ["REVIEW", 0, 0.268, 0.14], ["NAV", 0.53, 0.245, 0.1],
-                                   ["STBY ATT", 0.84, 0.175, 0.1]])
+                                   ["STBY ATT", 0.84, 0.175, 0.1], ["MAP", -0.845, 0.19, 0.06]])
       panel.add(at(placard(text, w), x, y, 0.002));
     for (const x of [-0.84, 0.84]) for (const y of [-0.28, 0.24])  // panel fasteners
       panel.add(at(new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.004, 12), METAL), x, y, 0.002, Math.PI / 2));
@@ -184,26 +188,39 @@ export class Cabin {
     g.add(new THREE.Mesh(shieldGeo, SHIELD));
     const face = at(new THREE.Group(), 0, 0.938, -0.795);
     g.add(face);
-    const B = (x, w, lines, fn) => {  // a button in its own bevelled housing
-      face.add(at(slab(w + 0.01, 0.046, 0.008, 0.005, BEZEL), x, 0, 0.004));
-      return place(new Button(w, 0.036, lines, fn), face, x, 0, 0.012);
+    const B = (parent, x, y, w, lines, fn) => {  // a button in its own bevelled housing
+      parent.add(at(slab(w + 0.01, 0.046, 0.008, 0.005, BEZEL), x, y, 0.004));
+      return place(new Button(w, 0.036, lines, fn), parent, x, y, 0.012);
     };
+
+    // ---- yoke: the decisions in the pilot's hands, BLOCK on the left horn, SEND on the right ----
+    // Kept low, so from the seat it shows below the review display's keys.
+    const yoke = at(new THREE.Group(), 0, 0.47, -0.4, -0.85);
+    g.add(yoke);
+    g.add(beam(new THREE.Vector3(0, 0.12, -0.72), new THREE.Vector3(0, 0.47, -0.4), 0.028, METAL));  // column
+    yoke.add(at(new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.03, 24), RUBBER), 0, 0, 0, Math.PI / 2));  // hub
+    yoke.add(beam(new THREE.Vector3(-0.15, 0, 0), new THREE.Vector3(0.15, 0, 0), 0.018, RUBBER));
+    for (const s of [-1, 1]) yoke.add(beam(new THREE.Vector3(s * 0.15, 0, 0), new THREE.Vector3(s * 0.15, 0.085, 0), 0.02, RUBBER));
+    yoke.add(at(slab(0.2, 0.05, 0.012, 0.006, BEZEL), 0, 0.04, 0.008));
+
     this.b = {
-      // kept within about 0.8 m of the centre, so a 16:10 screen shows every button from the seat
-      warning: B(-0.765, 0.085, ["MASTER", "WARN"], () => {}),
-      caution: B(-0.67, 0.085, ["MASTER", "CAUTION"], () => {}),
-      checks: B(-0.52, 0.095, ["CHECKS", "ON"], actions.checks),
-      hold: B(-0.415, 0.095, ["BASH HOLD", "ON"], actions.hold),
-      block: B(-0.195, 0.115, ["BLOCK"], actions.block),
-      trust: B(-0.065, 0.115, ["TRUST", "SITE"], actions.trust),
-      send: B(0.065, 0.115, ["SEND"], actions.send),
-      original: B(0.195, 0.115, ["SEND", "ORIGINAL"], actions.original),
-      fms: B(0.415, 0.085, ["FMS"], actions.fms),
-      side: B(0.51, 0.085, ["SIDE"], actions.side),
-      zoom: B(0.605, 0.085, ["ZOOM"], actions.zoom),
-      classic: B(0.735, 0.11, ["SWIPE", "VIEW"], actions.classic),
+      // the master lights on the glare shield, like in real cockpits
+      warning: B(face, -0.765, 0, 0.085, ["MASTER", "WARN"], () => {}),
+      caution: B(face, -0.67, 0, 0.085, ["MASTER", "CAUTION"], () => {}),
+      classic: B(face, 0.735, 0, 0.11, ["SWIPE", "VIEW"], actions.classic),
+      block: B(yoke, -0.15, 0.09, 0.075, ["BLOCK"], actions.block),
+      send: B(yoke, 0.15, 0.09, 0.075, ["SEND"], actions.send),
+      trust: B(yoke, -0.05, 0.04, 0.085, ["TRUST", "SITE"], actions.trust),
+      original: B(yoke, 0.05, 0.04, 0.085, ["SEND", "ORIGINAL"], actions.original),
+      // below the EICAS and the navigation display
+      checks: B(panel, -0.6425, -0.215, 0.095, ["CHECKS", "ON"], actions.checks),
+      hold: B(panel, -0.5275, -0.215, 0.095, ["BASH HOLD", "ON"], actions.hold),
+      ovhd: B(panel, -0.4225, -0.215, 0.075, ["OVHD", "ACCESS"], actions.ovhd),
+      fms: B(panel, 0.415, -0.215, 0.075, ["FMS"], actions.fms),
+      side: B(panel, 0.505, -0.215, 0.075, ["SIDE"], actions.side),
+      zoom: B(panel, 0.595, -0.215, 0.075, ["ZOOM"], actions.zoom),
+      restart: B(panel, 0.69, -0.215, 0.085, ["RESTART", "FLIGHT"], actions.restart),
     };
-    face.add(at(slab(0.56, 0.05, 0.006, 0.006, TRIM), 0, 0, 0.001));  // decision panel plate behind the four buttons
 
     // ---- windshield frame and overhead ----
     const v = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -217,8 +234,13 @@ export class Cabin {
     const overhead = at(new THREE.Group(), 0, 1.68, -0.5, 0.75);
     g.add(overhead);
     overhead.add(slab(1.3, 0.8, 0.06, 0.03, PANEL));
-    for (let i = 0; i < 24; i++)  // rows of overhead switches, for depth; not used
-      overhead.add(at(new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.018, 0.02), KEYCAP), -0.5 + (i % 12) * 0.09, -0.15 - Math.floor(i / 12) * 0.12, 0.035));
+    // The access annunciators along the overhead panel's front edge, at the top of the view from the seat.
+    const strip = at(new THREE.Group(), 0, 1.335, -0.84, 0.136);
+    g.add(strip);
+    strip.add(at(slab(1.63, 0.1, 0.03, 0.01, BEZEL), 0, 0, -0.016));
+    strip.add(at(slab(1.2, 0.03, 0.08, 0.01, BEZEL), 0, 0.05, -0.06, -0.6));  // bracket behind, up to the overhead panel
+    this.mounts.strip = displays.strip.makeMesh(1.6, 0.08);
+    strip.add(this.mounts.strip);
     g.add(at(slab(2.7, 1.9, 0.05, 0.05, LINING), 0, 1.86, -0.1, Math.PI / 2));  // ceiling
     this.glass = new THREE.MeshBasicMaterial({map: dropsTexture(), transparent: true, opacity: 0, depthWrite: false});
     const glass = at(new THREE.Mesh(new THREE.PlaneGeometry(2.2, 0.55), this.glass), 0, 1.26, -1.0, -0.25);
@@ -251,8 +273,8 @@ export class Cabin {
 
     // ---- pedestal: FMS in front, thrust levers behind it ----
     // Kept below the line of sight from the seat to the bottom of the review display.
-    g.add(at(slab(0.6, 0.5, 0.44, 0.04, PANEL), 0, 0.25, -0.15, 0, Math.PI / 2));
-    const fms = at(new THREE.Group(), 0, 0.6, -0.3, -1.15);  // its lowest keys stay above the pedestal top
+    g.add(at(slab(0.6, 0.5, 0.44, 0.04, PANEL), 0, 0.25, 0.02, 0, Math.PI / 2));  // behind the yoke column
+    const fms = at(new THREE.Group(), 0, 0.6, -0.1, -1.15);  // its lowest keys stay above the pedestal top; out of the view ahead
     g.add(fms);
     fms.add(at(slab(0.2, 0.29, 0.03, 0.012, BEZEL), 0, -0.03, -0.012));
     const fmsScreen = displays.fms.makeMesh(0.13, 0.103);
@@ -270,7 +292,7 @@ export class Cabin {
       place(b, fms, -0.0825 + (i + 0.5) * (0.165 / row.length), -0.01 - r * 0.0155, 0.006);
     }));
     for (const s of [-1, 1]) {  // thrust levers
-      const lever = at(new THREE.Group(), s * 0.06, 0.5, 0.02, 0.35);
+      const lever = at(new THREE.Group(), s * 0.06, 0.5, 0.14, 0.35);
       g.add(lever);
       lever.add(at(new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.16, 0.014), METAL), 0, 0.08, 0));
       lever.add(at(new THREE.Mesh(new THREE.CapsuleGeometry(0.018, 0.05, 6, 12), RUBBER), 0, 0.17, 0, 0, 0, Math.PI / 2));

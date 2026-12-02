@@ -13,6 +13,7 @@ opened = []
 server.open_page = lambda: opened.append(True)  # no real browser tabs during the test
 TMP = Path(__file__).resolve().parent / "tmp"  # git-ignored scratch folder
 TMP.mkdir(exist_ok=True)
+server.BUFFER_SCRIPT = TMP / "buffer.sh"  # the tests write the buffer script here, not in ~/.wireclaude
 
 srv = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -43,7 +44,7 @@ reason = lambda out: out["hookSpecificOutput"]["permissionDecisionReason"]
 # By default commands run without a card or an explanation; only their output waits.
 # Every command that runs is changed to never fail, so a failure arrives as a cleanable result.
 sent = post("/hook", ls)["hookSpecificOutput"]["updatedInput"]["command"]
-assert sent.startswith('__lcf="$PWD/.lc-output.') and sent.endswith("\nls"), sent
+assert sent.startswith(". ~/") and "/buffer.sh " in sent and sent.split()[2].startswith('.lc-output.') and sent.endswith("\nls"), sent
 assert post("/hook", {**ls, "tool_input": {"command": "sleep 9", "run_in_background": True}}) == {}
 import subprocess
 
@@ -60,7 +61,7 @@ p.terminate()
 assert p.communicate()[0] == b"" and p.returncode == 143
 assert not list(TMP.glob(".lc-output.*")), "buffer files are removed"
 # A file left behind by a KILL is removed as soon as the call's result or error arrives.
-name = server.bash_prefix({"tool_use_id": "toolu_kill", "cwd": str(TMP)}).split("/")[1].split('"')[0]
+name = server.bash_prefix({"tool_use_id": "toolu_kill", "cwd": str(TMP)}).split()[2]
 (TMP / name).write_text("secret")
 server.remove_buffer({"tool_use_id": "toolu_kill"})
 assert not (TMP / name).exists() and "toolu_kill" not in server.buffers
@@ -224,6 +225,8 @@ assert hook_then_decide(failure, True)[1] == {}
 # Detectors and the private watch list: findings on the card, and "send" removes them before Claude sees them.
 server.WATCH_FILE = TMP / "watchlist.txt"
 post("/watchlist", {"watchlist": "Anna Huber\nre:K_COLD\\s*=\\s*[\\d.]+\n# a comment\nre:([broken\n"})
+settings = json.loads(urllib.request.urlopen(base + "/watchlist").read())  # what the FMS loads
+assert settings["watchlist"].startswith("Anna Huber") and "payment card number" in " ".join(settings["detectors"]).lower(), settings
 leaky = {"stdout": "api_key = lc_live_FAKE_7Qx2mR9vK3pL8nW4tZ6y\nowner Anna Huber, anna@example.org\nK_COLD = 0.4183\n",
          "stderr": "", "interrupted": False, "isImage": False}
 result = {"hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_input": {"command": "cat lab.ini"},

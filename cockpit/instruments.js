@@ -75,29 +75,26 @@ export class NavDisplay extends Display {
     this.queue = [];
     this.wx = [0, 0, 0];
     this.wxName = "";
-    // Weather radar cells, in nautical-mile-like units ahead of the aircraft; they drift past.
-    this.cells = Array.from({length: 26}, (_, i) => ({x: Math.sin(i * 12.9898) * 38, y: (i * 37.3) % 80, s: 2 + (i * 7.1) % 5}));
-    this.last = 0;
+    this.radar = [];  // live precipitation ahead: {lat, lon, mm, code}, from Open-Meteo
   }
 
-  draw(c, time) {
-    const cx = 450, cy = 930, R = 760, ppm = R / 80, dt = Math.min(0.1, time - this.last);
-    this.last = time;
+  draw(c) {
+    const cx = 450, cy = 930, R = 760, ppm = R / 80;  // 80 nautical miles to the arc
     const hdg = ((this.heading * 180 / Math.PI) % 360 + 360) % 360;
-    // weather returns: green, amber in rain, red cores in a storm
-    const [clouds, , rain] = this.wx;
-    if (clouds > 0.45) {
-      for (const cell of this.cells) {
-        cell.y -= dt * 1.2;
-        if (cell.y < -5) cell.y += 85;
-        const x = cx + cell.x * ppm, y = cy - cell.y * ppm, s = cell.s * ppm * (0.6 + clouds * 0.6);
-        const g = c.createRadialGradient(x, y, 0, x, y, s);
-        g.addColorStop(0, rain > 0.4 ? "rgba(255,40,40,0.75)" : "rgba(60,220,110,0.55)");
-        g.addColorStop(0.45, rain > 0.4 ? "rgba(255,176,32,0.6)" : "rgba(60,220,110,0.35)");
-        g.addColorStop(1, "rgba(60,220,110,0)");
-        c.fillStyle = g;
-        c.beginPath(); c.arc(x, y, s, 0, TAU); c.fill();
-      }
+    // Weather radar: the live precipitation at its real place, green light, amber moderate, red heavy or thunderstorm.
+    const [clouds] = this.wx, f0 = this.flight;
+    if (f0 && f0.lat != null) for (const w of this.radar) {
+      if (w.mm < 0.1 && w.code < 95) continue;
+      const k = Math.cos(f0.lat * Math.PI / 180), dx = (w.lon - f0.lon) * 60 * k, dy = (w.lat - f0.lat) * 60;
+      const h = this.heading, ahead = dx * Math.sin(h) + dy * Math.cos(h), right = dx * Math.cos(h) - dy * Math.sin(h);
+      const x = cx + right * ppm, y = cy - ahead * ppm, s = 13 * ppm;
+      const rgb = w.code >= 95 || w.mm >= 8 ? "255,40,40" : w.mm >= 2 ? "255,176,32" : "60,220,110";
+      const g = c.createRadialGradient(x, y, 0, x, y, s);
+      g.addColorStop(0, "rgba(" + rgb + ",0.7)");
+      g.addColorStop(0.5, "rgba(" + rgb + ",0.4)");
+      g.addColorStop(1, "rgba(" + rgb + ",0)");
+      c.fillStyle = g;
+      c.beginPath(); c.arc(x, y, s, 0, TAU); c.fill();
     }
     // compass arc
     c.strokeStyle = C.white; c.lineWidth = 3;
@@ -166,8 +163,8 @@ export class NavDisplay extends Display {
     c.fillText("GS " + Math.round(f.speed * 1.944) + "  ALT " + Math.round(f.alt * 3.281 / 100) * 100, 30, 50);
     // Distance and time to the destination, and the local arrival time.
     const s = f.timeLeft || 0, eta = new Date(Date.now() + s * 1000);
-    c.font = font(24, true); c.fillStyle = C.magenta;
-    c.fillText("DEST " + f.to, 30, 960);
+    c.font = font(30, true); c.fillStyle = C.magenta;
+    c.fillText("DEST " + f.to, 30, 952);
     c.fillStyle = C.white;
     c.fillText(f.left > 0 ? Math.round(f.left / 1000) + " KM  ETE " + Math.floor(s / 3600) + "H" + String(Math.floor(s % 3600 / 60)).padStart(2, "0")
                             + "  ETA " + String(eta.getHours()).padStart(2, "0") + ":" + String(eta.getMinutes()).padStart(2, "0")
